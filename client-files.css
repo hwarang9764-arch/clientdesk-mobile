@@ -31,3 +31,26 @@ html[data-theme=dark] .cdf-top{border-color:#44465b;}
 #dayEvents .event-card .event-actions button.event-done[aria-pressed="true"]{
   border-color:#aab0bd!important;background:#edf0f5!important;color:#5b6377!important;
 }
+
+/* PC file attachments: visible drag-and-drop target; four-sided highlight on drag-over. */
+.cdf-dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:128px;margin:0 0 16px;padding:19px 15px;text-align:center;border:2px dashed #bcb0e2;border-radius:14px;background:#faf8ff;color:#6651a9;box-sizing:border-box;cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s;}
+.cdf-drop-icon{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;background:#eee8fc;color:#7059bf;}
+.cdf-dropzone strong{font-size:14px;font-weight:800;line-height:1.4;}
+.cdf-dropzone span{font-size:12px;line-height:1.5;color:#89829e;}
+.cdf-dropzone:hover,.cdf-dropzone:focus-visible{border-color:#8e77d8;background:#f4f0ff;outline:0;}
+.cd-files-dialog.cdf-dragging .cdf-dropzone{border-style:solid;border-color:#6552c6;background:#eae2ff;box-shadow:0 0 0 4px rgba(113,88,204,.15);}
+.cd-files-dialog.cdf-dragging .cdf-drop-icon{background:#dbcdff;}
+.cdf-dropzone.cdf-uploading{pointer-events:none;opacity:.65;cursor:progress;}
+html[data-theme=dark] .cdf-dropzone{background:#303249;border-color:#777195;color:#e4dbff;}
+html[data-theme=dark] .cdf-dropzone span{color:#c0b6d5;}
+html[data-theme=dark] .cdf-drop-icon{background:#41405f;color:#ded1ff;}
+html[data-theme=dark] .cd-files-dialog.cdf-dragging .cdf-dropzone{background:#39345a;border-color:#a995ff;}
+
+/* v2: PC ↔ mobile encrypted Drive synchronization controls */
+.cdf-toolbar{align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px}
+.cdf-cloud-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cdf-sync{border:1px solid #ddd5ed;background:#f7f4ff;color:#614cad;border-radius:9px;min-height:34px;padding:6px 10px;font-size:12px;font-weight:750;cursor:pointer}
+.cdf-sync:disabled{opacity:.65;cursor:progress}
+.cdf-feedback.cdf-error{color:#b44c5e}
+@media(max-width:500px){.cdf-toolbar{align-items:stretch}.cdf-cloud-actions{order:2;width:100%;display:grid;grid-template-columns:1fr 1fr}.cdf-sync{width:100%}.cdf-add{order:1;justify-content:center;width:100%;box-sizing:border-box}.cdf-scroll{padding:14px 12px 18px}.cdf-dropzone{min-height:90px;padding:12px}.cdf-dropzone strong{font-size:12px}}
+html[data-theme=dark] .cdf-sync{background:#3e3858;border-color:#6d638c;color:#ece2ff}
