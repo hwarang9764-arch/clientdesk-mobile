@@ -1,4 +1,4 @@
-/* Client Desk attachments v2: encrypted local vault and shared Google Drive storage.
+/* Client Desk attachments v3 (auto upload after local save): encrypted local vault and shared Google Drive storage.
  * Each document has its own AES-GCM encrypted Drive object; no filename, business
  * name, file bytes or sensitive metadata are uploaded in plaintext.
  * The existing locally encrypted attachments remain unchanged until sync succeeds.
@@ -21,6 +21,17 @@ const from64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
 const allowed=/\.(?:png|jpe?g|gif|webp|bmp|heic|heif|svg|pdf|hwp|hwpx|doc|docx|xls|xlsx|ppt|pptx|txt)$/i;
 let db=null,key=null,cloudKey=null,cloudSalt='',clientId='',clientName='',urlToRevoke=null;
 let syncBusy=false,uploadBusy=false,lastSync=0,pending=false,syncTimer=0,connectAwait=false;
+let retryDelay=15000;
+let hasUnsentLocalChanges=false;
+function queueRetry(err){
+ const message=String(err?.message||err||'');
+ // Google consent and the PIN must be provided by the user. Never open auth popups in timers.
+ if(/Google 계정|Google 연결|인증|PIN|4자리|401|403|권한|정확히 한 개|암호화 모듈|동기화 PIN/.test(message))return;
+ clearTimeout(syncTimer);
+ syncTimer=setTimeout(()=>syncCloud(false),retryDelay);
+ retryDelay=Math.min(retryDelay*2,120000);
+}
+
 function notice(s,bad=false){const n=$('cdFilesNotice');if(n){n.textContent=s;n.classList.toggle('cdf-error',bad);}}
 function tx(store,mode,op){return new Promise((resolve,reject)=>{const t=db.transaction(store,mode),q=op(t.objectStore(store));q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);t.onabort=()=>reject(t.error||Error('암호화 저장소 쓰기 실패'));});}
 async function openDatabase(){
@@ -35,7 +46,7 @@ const decrypt=pair=>crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(pair
 const allFiles=()=>tx('files','readonly',s=>s.getAll()),allDeletes=()=>tx('deletions','readonly',s=>s.getAll());
 const sizeText=n=>n<1024?`${n} B`:n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`;
 const dialog=document.createElement('dialog');dialog.id='cdFilesDialog';dialog.className='cd-files-dialog';
-dialog.innerHTML=`<div class="cdf-top"><div><small>CLIENT FILES</small><h2 id="cdFilesTitle">거래처 서류 폴더</h2></div><button type="button" class="cdf-close" id="cdFilesClose" aria-label="닫기">×</button></div><div class="cdf-scroll"><div class="cdf-toolbar"><div class="cdf-cloud-actions"><button type="button" class="cdf-sync" id="cdFilesConnect">Google 연결</button><button type="button" class="cdf-sync" id="cdFilesSync">↻ 지금 동기화</button></div><label class="cdf-add" for="cdFilesInput">${ICON} 파일 추가</label><input id="cdFilesInput" type="file" multiple accept="image/*,.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" hidden></div><div id="cdFilesDropzone" class="cdf-dropzone" role="button" tabindex="0" aria-label="파일을 놓거나 눌러 첨부"><div class="cdf-drop-icon">${ICON}</div><strong>여기로 파일을 드래그해서 놓으세요</strong><span>휴대폰에서는 파일 추가를 눌러 사진·서류를 업로드할 수 있습니다.</span></div><div id="cdFilesList" class="cdf-list"></div><p class="cdf-note">🔒 서류를 기기에 암호화해 보관하고, 동기화 시 <strong>암호화된 파일만 Google Drive</strong>에 업로드합니다. 양쪽 기기에서 같은 Google 계정과 거래처 동기화 PIN을 사용하세요.</p><p class="cdf-note">파일당 10MB · 거래처당 30개 · 기기별 100MB (Drive에는 암호화·인코딩으로 더 큰 용량 사용)</p><p id="cdFilesNotice" class="cdf-feedback" role="status" aria-live="polite"></p></div>`;
+dialog.innerHTML=`<div class="cdf-top"><div><small>CLIENT FILES</small><h2 id="cdFilesTitle">거래처 서류 폴더</h2></div><button type="button" class="cdf-close" id="cdFilesClose" aria-label="닫기">×</button></div><div class="cdf-scroll"><div class="cdf-toolbar"><div class="cdf-cloud-actions"><button type="button" class="cdf-sync" id="cdFilesConnect">Google 연결</button><button type="button" class="cdf-sync" id="cdFilesSync">↻ 지금 동기화</button></div><label class="cdf-add" for="cdFilesInput">${ICON} 파일 추가</label><input id="cdFilesInput" type="file" multiple accept="image/*,.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" hidden></div><div id="cdFilesDropzone" class="cdf-dropzone" role="button" tabindex="0" aria-label="파일을 놓거나 눌러 첨부"><div class="cdf-drop-icon">${ICON}</div><strong>여기로 파일을 드래그해서 놓으세요</strong><span>휴대폰에서는 파일 추가를 눌러 사진·서류를 업로드할 수 있습니다.</span></div><div id="cdFilesList" class="cdf-list"></div><p class="cdf-note">🔒 서류를 기기에 암호화해 보관하고, 첨부하거나 삭제하면 <strong>암호화된 파일만 Google Drive에 자동 동기화</strong>합니다. 연결이 끊어지면 기기에 보존하고 재연결 후 다시 시도합니다. 양쪽 기기에서 같은 Google 계정과 거래처 동기화 PIN을 사용하세요.</p><p class="cdf-note">파일당 10MB · 거래처당 30개 · 기기별 100MB (Drive에는 암호화·인코딩으로 더 큰 용량 사용)</p><p id="cdFilesNotice" class="cdf-feedback" role="status" aria-live="polite"></p></div>`;
 document.body.append(dialog);
 $('cdFilesClose').addEventListener('click',()=>dialog.close());dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});
 function btn(text,fn,cls=''){const b=document.createElement('button');b.type='button';b.className='cdf-item-btn '+cls;b.textContent=text;b.addEventListener('click',fn);return b;}
@@ -70,7 +81,10 @@ async function deleteFile(r,meta){
  if(!confirm(`「${meta.name}」을 삭제할까요? Google Drive에 연결된 다른 기기에도 삭제가 반영됩니다.`))return;
  await tx('deletions','readwrite',s=>s.put({id:r.id,deletedAt:new Date().toISOString(),cloudId:r.cloudId||'',cloudModified:''}));
  await tx('files','readwrite',s=>s.delete(r.id));
- await showList();notice('삭제를 기록했습니다. 다른 기기에 반영하려면 동기화가 필요합니다.');queueSync(250);
+ await showList();notice('삭제를 기기에 저장했습니다. Google Drive에도 자동 반영 중…');
+ // The delete is committed locally before any network request. On failure it remains
+ // in the tombstone queue, so the next online/focus/connection can retry safely.
+ await syncCloud(true);
 }
 async function addFiles(files){
  const selected=Array.from(files||[]),forClient=clientId;if(!selected.length)return;
@@ -90,10 +104,17 @@ async function addFiles(files){
    await tx('files','readwrite',s=>s.put({id:newId(),clientId:forClient,stamp:Date.now()+added,size:f.size,meta:encryptedMeta,file:encryptedFile}));
    used+=f.size;n++;added++;
   }
-  await showList();notice(`${added}개 파일을 기기에 암호화 저장했습니다.${skipped.length?' 제외: '+skipped.slice(0,3).join(', '):''}`);if(added)queueSync(400);
+  await showList();
+  if(added){
+   notice(`${added}개 파일을 기기에 암호화 저장했습니다. Google Drive 자동 업로드 중…${skipped.length?' 제외: '+skipped.slice(0,3).join(', '):''}`);
+   // Do not merely queue a background sync: carry the upload through immediately
+   // after the local encrypted transaction commits, using interactive credentials
+   // on the user's explicit file-selection/drop action when needed.
+   await syncCloud(true);
+  }else notice(`첨부된 파일이 없습니다.${skipped.length?' 제외: '+skipped.slice(0,3).join(', '):''}`);
  }catch(e){notice('첨부 실패: '+e.message,true);}finally{uploadBusy=false;$('cdFilesDropzone').classList.remove('cdf-uploading');}
 }
-$('cdFilesInput').addEventListener('change',e=>{const chosen=Array.from(e.target.files||[]);e.target.value='';addFiles(chosen);});
+$('cdFilesInput').addEventListener('change',e=>{const chosen=Array.from(e.target.files||[]);e.target.value='';if(chosen.length&&isMobile&&!window.ClientDeskCategorySync?.getAccessToken?.()&&!loginPending)loginFromFolder();addFiles(chosen);});
 $('cdFilesDropzone').addEventListener('click',()=>$('cdFilesInput').click());
 $('cdFilesDropzone').addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();$('cdFilesInput').click();}});
 const hasFiles=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
@@ -101,7 +122,7 @@ const clearDrag=()=>dialog.classList.remove('cdf-dragging');
 dialog.addEventListener('dragenter',e=>{if(hasFiles(e)){e.preventDefault();dialog.classList.add('cdf-dragging');}});
 dialog.addEventListener('dragover',e=>{if(hasFiles(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';dialog.classList.add('cdf-dragging');}});
 dialog.addEventListener('dragleave',e=>{const b=dialog.getBoundingClientRect();if(e.clientX<=b.left||e.clientX>=b.right||e.clientY<=b.top||e.clientY>=b.bottom)clearDrag();});
-dialog.addEventListener('drop',e=>{if(hasFiles(e)){e.preventDefault();e.stopPropagation();clearDrag();addFiles(e.dataTransfer.files);}});
+dialog.addEventListener('drop',e=>{if(hasFiles(e)){e.preventDefault();e.stopPropagation();clearDrag();if(isMobile&&!window.ClientDeskCategorySync?.getAccessToken?.()&&!loginPending)loginFromFolder();addFiles(e.dataTransfer.files);}});
 dialog.addEventListener('close',clearDrag);
 document.addEventListener('dragover',e=>{if(dialog.open&&hasFiles(e))e.preventDefault();});
 document.addEventListener('drop',e=>{if(dialog.open&&hasFiles(e))e.preventDefault();});
@@ -202,7 +223,7 @@ async function uploadCloud(tok,existing,id,payload){
  return resp.json();
 }
 async function syncCloud(interactive=false){
- if(syncBusy){pending=true;notice('서류 동기화를 진행하고 있습니다.');return;}
+ if(syncBusy){pending=true;notice('서류 동기화 진행 중 · 새 변경사항도 이어서 자동 업로드합니다.');return false;}
  syncBusy=true;const btn=$('cdFilesSync');btn.disabled=true;const original=btn.textContent;btn.textContent='동기화 중…';
  let added=0,sent=0,removed=0,skipped=0;
  try{
@@ -251,9 +272,9 @@ async function syncCloud(interactive=false){
    const uploaded=await uploadCloud(tok,f||null,del.id,await packPayload(del,true));
    del.cloudId=uploaded.id;del.cloudModified=uploaded.modifiedTime||'';await tx('deletions','readwrite',s=>s.put(del));sent++;
   }
-  lastSync=Date.now();await showList();notice(`Google Drive 동기화 완료 · 내려받음 ${added}개 · 업로드/삭제 반영 ${sent}개${removed?' · 삭제 수신 '+removed+'개':''}${skipped?' · 용량/권한 확인 필요 '+skipped+'개':''}`);
- }catch(e){notice('동기화하지 못했습니다. 기존 파일은 기기에 보관됩니다. '+e.message,true);console.warn('[ClientDesk files] sync',e);}
- finally{syncBusy=false;btn.disabled=false;btn.textContent=original;if(pending){pending=false;queueSync(1500);}}
+  lastSync=Date.now();retryDelay=15000;await showList();notice(`Google Drive 자동 동기화 완료 · 내려받음 ${added}개 · 업로드/삭제 반영 ${sent}개${removed?' · 삭제 수신 '+removed+'개':''}${skipped?' · 용량/권한 확인 필요 '+skipped+'개':''}`);return true;
+ }catch(e){notice('자동 동기화 실패 · 파일은 기기에 안전하게 보관됨 · '+e.message+' · Google 연결 후 자동 재시도 또는 지금 동기화를 누르세요.',true);console.warn('[ClientDesk files] sync',e);queueRetry(e);return false;}
+ finally{syncBusy=false;btn.disabled=false;btn.textContent=original;if(pending){pending=false;queueSync(350);}}
 }
 function queueSync(delay=800){clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncCloud(false),delay);}
 let loginPending=false;
@@ -284,7 +305,7 @@ async function openFolder(rid,name){
  clientId=rid;clientName=name||'거래처';$('cdFilesTitle').textContent=clientName+' · 서류 폴더';
  try{await openDatabase();if(!dialog.open)dialog.showModal();await showList();notice('');
   // Read cloud updates on opening; first-time PIN prompts only happen after a user click.
-  if(Date.now()-lastSync>45000)queueSync(300);
+  await syncCloud(true);
  }catch(e){if(!dialog.open)dialog.showModal();notice('암호화 보관함을 열 수 없습니다: '+e.message,true);}
 }
 function decorate(){
@@ -300,6 +321,10 @@ function decorate(){
  }}
 }
 new MutationObserver(decorate).observe(ROOT,{childList:true,subtree:false});decorate();
-window.addEventListener('online',()=>{if(dialog.open&&cloudKey)queueSync(1000);});
-window.addEventListener('focus',()=>{if(dialog.open&&cloudKey&&Date.now()-lastSync>90000)queueSync(800);});
+// A user may close the folder immediately after selecting a file. Retrying
+// must not depend on the dialog staying open.
+window.addEventListener('online',()=>{queueSync(500);});
+window.addEventListener('focus',()=>{if(Date.now()-lastSync>20000)queueSync(1000);});
+window.addEventListener('clientdesk-google-token-observed',()=>{queueSync(400);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastSync>20000)queueSync(1000);});
 })();
